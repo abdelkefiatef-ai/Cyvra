@@ -1,0 +1,53 @@
+# Build stage
+FROM golang:1.21-alpine AS builder
+
+RUN apk add --no-cache git ca-certificates
+
+WORKDIR /app
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-w -s" \
+    -o /umpire ./cmd/umpire
+
+# Runtime stage
+FROM alpine:3.19
+
+RUN apk --no-cache add \
+    ca-certificates \
+    python3 \
+    py3-pip \
+    tzdata \
+    && update-ca-certificates
+
+# Create non-root user
+RUN addgroup -g 1000 cyvra && \
+    adduser -u 1000 -G cyvra -s /bin/sh -D cyvra
+
+WORKDIR /home/cyvra
+
+# Copy binary
+COPY --from=builder /umpire .
+
+# Copy Python Swarm
+COPY cmd/swarm ./swarm
+RUN pip3 install --no-cache-dir crewai langchain-community pydantic
+
+# Copy config template
+COPY config.example.yaml /etc/cyvra/config.yaml
+
+# Set permissions
+RUN chown -R cyvra:cyvra /home/cyvra
+
+USER cyvra
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+
+ENTRYPOINT ["./umpire"]

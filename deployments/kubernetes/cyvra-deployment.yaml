@@ -1,0 +1,155 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cyvra
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cyvra-umpire
+  namespace: cyvra
+  labels:
+    app: cyvra-umpire
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cyvra-umpire
+  template:
+    metadata:
+      labels:
+        app: cyvra-umpire
+    spec:
+      serviceAccountName: cyvra-service-account
+      containers:
+      - name: umpire
+        image: cyvra/umpire:1.0.0
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: NEO4J_URI
+          valueFrom:
+            secretKeyRef:
+              name: cyvra-secrets
+              key: neo4j-uri
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: cyvra-secrets
+              key: jwt-secret
+        - name: OLLAMA_BASE_URL
+          value: "http://ollama:11434"
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        volumeMounts:
+        - name: config
+          mountPath: /etc/cyvra
+          readOnly: true
+        - name: logs
+          mountPath: /var/log/cyvra
+      volumes:
+      - name: config
+        configMap:
+          name: cyvra-config
+      - name: logs
+        emptyDir: {}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: cyvra-umpire
+              topologyKey: kubernetes.io/hostname
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cyvra-umpire
+  namespace: cyvra
+spec:
+  selector:
+    app: cyvra-umpire
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cyvra-ingress
+  namespace: cyvra
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  tls:
+  - hosts:
+    - cyvra.customer.com
+    secretName: cyvra-tls
+  rules:
+  - host: cyvra.customer.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: cyvra-umpire
+            port:
+              number: 80
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cyvra-secrets
+  namespace: cyvra
+type: Opaque
+stringData:
+  neo4j-uri: "neo4j://neo4j-neo4j:7687"
+  jwt-secret: "CHANGE-ME-GENERATE-SECURE-RANDOM-STRING"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cyvra-config
+  namespace: cyvra
+data:
+  config.yaml: |
+    neo4j:
+      uri: "neo4j://neo4j-neo4j:7687"
+      database: "neo4j"
+    ingestion:
+      interval: 15m
+      timeout: 30s
+    security:
+      session_timeout: 8h
+      audit_enabled: true
+    swarm:
+      enabled: true
+      model_name: "llama3"
+      timeout: 5m
+    api:
+      port: 8080
+      host: "0.0.0.0"

@@ -1,0 +1,36 @@
+# Cyvra Platform Configuration
+# Copy to /etc/cyvra/config.yaml and modify
+
+neo4j:
+  uri: "neo4j://localhost:7687"
+  username: "neo4j"
+  password: "${NEO4J_PASSWORD}"  # Use environment variable
+  database: "neo4j"
+
+ingestion:
+  interval: 15m
+  timeout: 30s
+
+security:
+  jwt_secret: "${JWT_SECRET}"  # Generate secure random string
+  session_timeout: 8h
+  audit_enabled: true
+  mfa_required: false  # Enable for production
+
+swarm:
+  enabled: true
+  model_name: "llama3"
+  ollama_base_url: "http://localhost:11434"
+  timeout: 5m
+
+api:
+  port: 8080
+  host: "0.0.0.0"
+  cors_origins:
+    - "https://dashboard.cyvra.io"
+    - "http://localhost:3000"
+
+logging:
+  level: "info"
+  format: "json"
+  output: "/var/log/cyvra/umpire.log"
